@@ -144,6 +144,12 @@ Python equivalent: `astropy.modeling.Model.has_inverse`.
 """
 has_inverse(transform::AbstractTransform) = !(_inverse_transform_checked(transform) isa NoInverse)
 
+# The inverse a composition combines for `transform`: its inverse or, for a `_MismatchedInverse`, an explicit inverse of
+# other dimensions. A compound transform's inverse is the fitting combination of its parts' partial inverses.
+_partial_inverse(transform::AbstractTransform) = _inverse_transform_checked(transform)
+_inverse_fits(transform, inverse) = input_dimension(inverse) == output_dimension(transform) && output_dimension(inverse) == input_dimension(transform)
+_fitting_inverse(transform, inverse) = inverse isa NoInverse || _inverse_fits(transform, inverse) ? inverse : NoInverse()
+
 """
     compile_transform(transform) -> AbstractTransform
 
@@ -210,3 +216,21 @@ transform_jacobian(transform::WithInverse, coords::StaticVector) = _transform_ja
 transform_name(transform::WithInverse) = transform_name(transform.forward)
 input_names(transform::WithInverse) = input_names(transform.forward)
 output_names(transform::WithInverse) = output_names(transform.forward)
+
+# An explicit inverse whose dimensions differ from its transform's, which astropy allows: the NIRSpec camera stores
+# Mapping((0, 1, 0, 1)) with the inverse Identity(2). Alone it has no inverse; an enclosing composition, or the steps of
+# a WCS, combine `backward` with their other parts' inverses through `_partial_inverse`.
+struct _MismatchedInverse{Nin,Nout,F<:AbstractTransform{Nin,Nout},B<:AbstractTransform} <: AbstractTransform{Nin,Nout}
+    forward::F
+    backward::B
+end
+
+@inline (transform::_MismatchedInverse)(coords::StaticVector) = transform.forward(coords)
+
+_partial_inverse(transform::_MismatchedInverse) = transform.backward
+compile_transform(transform::_MismatchedInverse) = _MismatchedInverse(_compile_transform_checked(transform.forward), _compile_transform_checked(transform.backward))
+_numeric_transform(transform::_MismatchedInverse) = _MismatchedInverse(_numeric_transform(transform.forward), _numeric_transform(transform.backward))
+transform_jacobian(transform::_MismatchedInverse, coords::StaticVector) = _transform_jacobian_checked(transform.forward, coords)
+transform_name(transform::_MismatchedInverse) = transform_name(transform.forward)
+input_names(transform::_MismatchedInverse) = input_names(transform.forward)
+output_names(transform::_MismatchedInverse) = output_names(transform.forward)

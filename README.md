@@ -95,7 +95,8 @@ wcs = parse_fits_wcs(FITSFiles.fits("image.fits"), 1)
   systems, validated against astropy and ERFA
 - FITS WCS reading: PC, CD, and CROTA linear forms; SIP, TPV, TPD, TNX, and ZPX distortions; D2IM and CPDIS lookup
   tables; `-TAB` coordinate arrays; spectral algorithms and grisms; time axes; and repairs for legacy conventions
-- Reading and writing Python GWCS's ASDF metadata, keeping properties GWCS.jl does not model
+- Reading and writing Python GWCS's ASDF metadata, keeping properties GWCS.jl does not model, including tabular
+  interpolation and the JWST pipeline's direction-cosine, rotation, grating-equation, and logical transforms
 - An extension API for new transforms, including registering their metadata
 - Callable transforms for prototypes and closures
 - Validated against Python GWCS, astropy, and WCSLIB

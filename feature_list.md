@@ -58,7 +58,7 @@ Python reference surfaces include `gwcs.coordinate_frames`, `gwcs.wcs`, `gwcs.wc
 - [ ] **P1** Add Chebyshev polynomials in one and two dimensions with domain/window mapping.
 - [ ] **P1** Add Legendre polynomials in one and two dimensions with domain/window mapping.
 - [ ] **P2** Add Hermite polynomials in one and two dimensions.
-- [ ] **P1** Add one- and two-dimensional tabular interpolation transforms with configurable interpolation method, bounds behavior, and fill value.
+- [x] **P1** Add one- and two-dimensional tabular interpolation transforms with configurable interpolation method, bounds behavior, and fill value.
 - [ ] **P2** Generalize tabular interpolation to arbitrary dimensions where a concrete use case requires it.
 - [ ] **P2** Add one-dimensional spline transforms and their ASDF representation.
 - [ ] **P1** Add serializable elementary mathematical transforms used in metadata-defined pipelines: trigonometric, inverse trigonometric, logarithmic, exponential, square root, absolute value, reciprocal, and degree/radian conversion.
@@ -69,6 +69,11 @@ Python reference surfaces include `gwcs.coordinate_frames`, `gwcs.wcs`, `gwcs.wc
 
 - [ ] **P1** Add `ToDirectionCosines` and `FromDirectionCosines`.
 - [ ] **P2** Add the grating-equation transforms `WavelengthFromGratingEquation` and `AnglesFromGratingEquation3D`.
+- [x] **P1** Parse the JWST pipeline (stdatamodels) tags NIRSpec WCSs use: `jwst_pipeline/coords` (`Unitless2DirCos`, `DirCos2Unitless`), `rotation_sequence` (`Rotation3DToGWA`), `grating_equation` (`WavelengthFromGratingEquation`, `AngleFromGratingEquation`), and `logical` (`Logical`). They differ from the Python GWCS transforms of similar names in arity and sign, and `Rotation3DToGWA` recomputes `z` from `x` and `y` after each axis rotation, so they are separate types.
+- [x] **P1** Accept an explicit inverse whose dimensions differ from its forward node when an enclosing composition resolves it, as astropy does: the NIRSpec camera model stores `Mapping((0, 1, 0, 1))` with inverse `Identity(2)` and `Identity(2)` with inverse `Mapping((0, 1, 0, 1))`.
+- [x] **P1** Resolve explicit inverses of mismatched dimensions across WCS steps, as in a NIRSpec slit WCS, whose `msa_frame` step stores a 4 -> 3 inverse and `oteip` step a 3 -> 4 one. Such a transform keeps its stored inverse and alone has none; compositions and the WCS combine it with their other parts' inverses, and the writer puts it back where it was stored.
+- [x] **P1** Load WCSs whose intermediate frame dimensions differ from their transforms', as the JWST pipeline's NIRSpec `gwa` frame does: it is a `Frame2D` (`alpha_in`, `beta_in`), but its transforms carry three direction cosines. As in Python GWCS, only the input and output frames must match their transforms; an intermediate frame keeps its stored axes, and the coordinates there have the transforms' dimension.
+- [ ] **P2** Infer the NIRSpec slit WCS of `test/fixtures/gwcs/wcs_examples.asdf` on Julia 1.10. Its 16-step flattened pipeline, several of whose steps contain further compositions, infers on Julia 1.11 and later but not on 1.10, where `_apply_composed` infers `Any` and each evaluation allocates (9 KB). Every 15-step window of it infers, and removing the explicit inverses from the types does not help, so the limit is in how nested compositions are evaluated, not in the inverse handling. The Roman and benchmark WCSs infer on 1.10.
 - [ ] **P2** Add the `Snell3D` refraction transform.
 - [ ] **P2** Add the `SellmeierGlass` dispersion transform.
 - [ ] **P2** Add the temperature- and pressure-dependent `SellmeierZemax` transform.
@@ -193,7 +198,8 @@ Python reference surfaces include `gwcs.coordinate_frames`, `gwcs.wcs`, `gwcs.wc
 - [x] **P0** Parse ASDF compound-transform tags for arithmetic operations.
 - [x] **P0** Parse all implemented zenithal projection tags.
 - [x] **P0** Parse and write the tags of every implemented projection. ZPN has no ASDF tag.
-- [ ] **P0** Parse orthogonal-polynomial, tabular, spline, and mathematical-function tags as their implementations become available.
+- [x] **P0** Parse and write tabular tags (one- and two-dimensional, as asdf-astropy reads them).
+- [ ] **P0** Parse orthogonal-polynomial, spline, and mathematical-function tags as their implementations become available.
 - [x] **P0** Support compound bounding-box metadata.
 - [x] **P0** Validate tag properties and dimensions against supported schema versions rather than relying only on constructor errors.
 - [x] **P0** Add explicit schema-version dispatch and migrations for known incompatible metadata versions.

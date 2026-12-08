@@ -7,6 +7,9 @@ const _SCHEMA_VERSIONS_1_0_TO_1_3 = (_SCHEMA_VERSIONS_1_0_TO_1_2..., v"1.3.0")
 const _SCHEMA_VERSIONS_1_0_TO_1_4 = (_SCHEMA_VERSIONS_1_0_TO_1_3..., v"1.4.0")
 const _SCHEMA_VERSIONS_1_0_TO_1_5 = (_SCHEMA_VERSIONS_1_0_TO_1_4..., v"1.5.0")
 const _SCHEMA_VERSIONS_1_0_TO_1_6 = (_SCHEMA_VERSIONS_1_0_TO_1_5..., v"1.6.0")
+const _JWST_TAG = "tag:stsci.edu:jwst_pipeline"
+# The stdatamodels schemas of these versions differ only in the base transform schema they extend.
+const _JWST_SCHEMA_VERSIONS = (v"0.7.0", v"1.0.0", v"1.1.0", v"1.2.0")
 
 function _schema_property(node, key, context; required=false)
     if !haskey(node, key)
@@ -170,6 +173,23 @@ function _validate_polynomial_schema(node, context)
     return nothing
 end
 
+# asdf-astropy's converter reads `points`, which the schema leaves optional.
+function _validate_tabular_schema(node, context)
+    _validate_required_transform(node, context, ("lookup_table", "points"))
+    path = metadata_path(context)
+    arrays = Any["lookup_table" => node["lookup_table"]]
+    append!(arrays, ["points/$index" => item for (index, item) in enumerate(_schema_sequence(node["points"], "$path/points"))])
+    for (key, value) in arrays
+        _has_tag(value) && first(_split_metadata_tag(_tag(value), "$path/$key")) == "tag:stsci.edu:asdf/unit/quantity" && _metadata_error("$path/$key", "tabular points and lookup tables with units are not supported")
+        _schema_metadata_array(value, "$path/$key")
+    end
+    haskey(node, "method") && _schema_string(metadata_value(node["method"]), "$path/method")
+    haskey(node, "bounds_error") && (metadata_value(node["bounds_error"]) isa Bool || _metadata_error("$path/bounds_error", "expected a boolean"))
+    fill_value = get(node, "fill_value", nothing)
+    fill_value === nothing || metadata_value(fill_value) === nothing || _schema_number(metadata_value(fill_value), "$path/fill_value")
+    return nothing
+end
+
 function _validate_rotation_sequence_schema(node, context)
     _validate_required_transform(node, context, ("angles", "axes_order", "rotation_type"))
     path = metadata_path(context)
@@ -294,6 +314,43 @@ function _validate_region_selector_schema(node, context)
     transforms = _schema_sequence(selector["transforms"], "$path/selector/transforms")
     length(labels) == length(transforms) || _metadata_error("$path/selector", "label and transform arrays must have equal lengths")
     haskey(node, "undefined_transform_value") && _schema_number(metadata_value(node["undefined_transform_value"]), "$path/undefined_transform_value")
+    return nothing
+end
+
+function _validate_jwst_coords_schema(node, context)
+    _validate_required_transform(node, context, ("model_type",))
+    _schema_string(metadata_value(node["model_type"]), "$(metadata_path(context))/model_type")
+    return nothing
+end
+
+function _validate_jwst_rotation_sequence_schema(node, context)
+    _validate_required_transform(node, context, ("angles", "axes_order"))
+    path = metadata_path(context)
+    for (index, angle) in enumerate(_schema_sequence(node["angles"], "$path/angles"))
+        _schema_number(metadata_value(angle), "$path/angles/$index")
+    end
+    _schema_string(metadata_value(node["axes_order"]), "$path/axes_order")
+    return nothing
+end
+
+# stdatamodels' converters read `output` and all three logical properties, which their schemas leave optional.
+function _validate_jwst_grating_equation_schema(node, context)
+    _validate_required_transform(node, context, ("groove_density", "order", "output"))
+    path = metadata_path(context)
+    _schema_number(metadata_value(node["groove_density"]), "$path/groove_density")
+    _schema_number(metadata_value(node["order"]), "$path/order")
+    _schema_string(metadata_value(node["output"]), "$path/output")
+    return nothing
+end
+
+function _validate_jwst_logical_schema(node, context)
+    _validate_required_transform(node, context, ("condition", "compareto", "value"))
+    path = metadata_path(context)
+    _schema_string(metadata_value(node["condition"]), "$path/condition")
+    for key in ("compareto", "value")
+        value = metadata_value(node[key])
+        value isa Real && !(value isa Bool) || _metadata_error("$path/$key", "expected a number; arrays, which apply element by element to an input array, are not supported")
+    end
     return nothing
 end
 

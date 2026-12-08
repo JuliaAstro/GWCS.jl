@@ -593,6 +593,10 @@ fits_pixel(pixel...) = SVector(pixel) .- 1
     bilinear = BilinearLookupTable([0.0 1.0; 2.0 3.0])
     @test bilinear(SVector(0.5, 0.5)) == SVector(1.5)
     @test_throws "CDELT values must be nonzero" BilinearLookupTable(ones(2, 2); cdelt=(1, 0))
+    # Float32 tables keep their reference values in Float64; CRVAL 2048.3 rounded to Float32 shifts the index by 5e-5.
+    single_precision = GWCS.FITSLookupTable(Float32[0, 1, 2, 3], (1,), Val(1); crval=(2048.3,))
+    @test single_precision(SVector(2049.3)) ≈ SVector(1.0) atol=1e-12
+    @test single_precision(SVector(2049.3f0)) isa SVector{1,Float64}
 
     pv_pole_header = Dict(
         "NAXIS" => 2, "CTYPE1" => "RA---TAN", "CTYPE2" => "DEC--TAN", "CRPIX1" => 1.0, "CRPIX2" => 1.0,
@@ -640,6 +644,15 @@ fits_pixel(pixel...) = SVector(pixel) .- 1
     @test isnan(only(world_to_pixel(tab_wcs, NaN)))
     @test_throws "must be monotonic" FITSTabularTable((1,), reshape([10.0, 20.0, 40.0], 1, 3), ([1.0, 3.0, 2.0],))
     @test_throws "must be finite" FITSTabularTable((1,), reshape([10.0, NaN], 1, 2), ([1.0, 2.0],))
+    # A one-point axis is defined only within half a cell of its index value, and has no inverse.
+    single_point = FITSTabularTransform(Val(1), (FITSTabularTable((1,), reshape([7.0], 1, 1), ([1.0],)),), (1.0,))
+    @test single_point(SVector(1.2)) == SVector(7.0)
+    @test isnan(only(single_point(SVector(1.6)))) && isnan(only(single_point(SVector(100.0))))
+    @test inverse_transform(single_point) isa GWCS.NoInverse
+    # A table whose coordinate values repeat inverts through the first interval containing the value, as in WCSLIB.
+    plateau = FITSTabularTransform(Val(1), (FITSTabularTable((1,), reshape([1.0, 2.0, 2.0, 3.0], 1, :), ([1.0, 2.0, 3.0, 4.0],)),), (1.0,))
+    @test inverse_transform(plateau)(SVector(2.0)) == SVector(2.0)
+    @test inverse_transform(plateau)(SVector(2.5)) == SVector(3.5)
 
     coupled_header = Dict(
         "NAXIS" => 2, "CTYPE1" => "RA---TAB", "CTYPE2" => "DEC--TAB", "CRPIX1" => 1.0, "CRPIX2" => 1.0,

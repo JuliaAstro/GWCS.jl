@@ -1,0 +1,215 @@
+#ASDF 1.0.0
+#ASDF_STANDARD 1.6.0
+%YAML 1.1
+%TAG ! tag:stsci.edu:asdf/
+--- !core/asdf-1.1.0
+asdf_library: !core/software-1.0.0 {author: The ASDF Developers, homepage: 'http://github.com/asdf-format/asdf',
+  name: asdf, version: 5.4.0}
+history:
+  extensions:
+  - !core/extension_metadata-1.0.0
+    extension_class: asdf.extension._manifest.ManifestExtension
+    extension_uri: asdf://asdf-format.org/core/extensions/core-1.6.0
+    manifest_software: !core/software-1.0.0 {name: asdf_standard, version: 1.5.0}
+    software: !core/software-1.0.0 {name: asdf, version: 5.4.0}
+  - !core/extension_metadata-1.0.0
+    extension_class: asdf.extension._manifest.ManifestExtension
+    extension_uri: asdf://stsci.edu/jwst_pipeline/extensions/jwst_transforms-1.3.0
+    software: !core/software-1.0.0 {name: stdatamodels, version: 6.1.0}
+inputs:
+  angle: !core/ndarray-1.1.0
+    data:
+    - [1.5e-06, 0.1, -0.2, 0.9]
+    - [3.0e-06, -0.05, 0.3, 0.8]
+    - [1.0e-05, 0.1, 0.2, 0.9]
+    datatype: float64
+    shape: [3, 4]
+  equal: &id001 !core/ndarray-1.1.0
+    data:
+    - [2.0]
+    - [1.05]
+    - [0.5]
+    - [-3.0]
+    - [.nan]
+    datatype: float64
+    shape: [5, 1]
+  from_dircos: &id002 !core/ndarray-1.1.0
+    data:
+    - [0.1, -0.2, 0.9746794344808963]
+    - [0.0, 0.0, 1.0]
+    - [0.3, 0.4, 0.0]
+    - [0.8, 0.7, 0.1]
+    datatype: float64
+    shape: [4, 3]
+  greater: *id001
+  less: *id001
+  not_equal: *id001
+  rotation: *id002
+  rotation_xyx: *id002
+  to_dircos: !core/ndarray-1.1.0
+    data:
+    - [0.1, -0.2]
+    - [0.0, 0.0]
+    - [-1.5, 2.0]
+    datatype: float64
+    shape: [3, 2]
+  wavelength: !core/ndarray-1.1.0
+    data:
+    - [0.1, -0.2, 0.15]
+    - [-0.05, 0.3, 0.2]
+    datatype: float64
+    shape: [2, 3]
+inverse_outputs:
+  rotation: !core/ndarray-1.1.0
+    data:
+    - [0.09999999999999998, -0.20000000000000007, 0.9746794344808963]
+    - [-5.854691731421724e-18, 5.421010862427522e-20, 1.0]
+    - [0.3, 0.39962394127318734, 0.8661989988226055]
+    - [.nan, .nan, .nan]
+    datatype: float64
+    shape: [4, 3]
+  rotation_xyx: !core/ndarray-1.1.0
+    data:
+    - [-0.16850048441169463, -0.6893318903085581, 0.7045772716719255]
+    - [-0.3772369769659619, -0.6874999999999999, 0.6205127018922194]
+    - [0.17261463861977966, -0.6763598980615583, 0.716059686638147]
+    - [-0.3943602581442625, -0.46599006468033316, 0.7920437149650325]
+    datatype: float64
+    shape: [4, 3]
+outputs:
+  angle: !core/ndarray-1.1.0
+    data:
+    - [0.12543905000000002, 0.2, 0.9717330110349742]
+    - [0.5008781000000001, -0.3, 0.8118627525267986]
+    - [1.4029270000000003, -0.2, .nan]
+    datatype: float64
+    shape: [3, 3]
+  equal: !core/ndarray-1.1.0
+    data:
+    - [2.0]
+    - [1.05]
+    - [7.0]
+    - [-3.0]
+    - [.nan]
+    datatype: float64
+    shape: [5, 1]
+  from_dircos: !core/ndarray-1.1.0
+    data:
+    - [0.10259783520851543, -0.20519567041703085]
+    - [0.0, 0.0]
+    - [.inf, .inf]
+    - [8.0, 6.999999999999999]
+    datatype: float64
+    shape: [4, 2]
+  greater: !core/ndarray-1.1.0
+    data:
+    - [.nan]
+    - [1.05]
+    - [0.5]
+    - [-3.0]
+    - [.nan]
+    datatype: float64
+    shape: [5, 1]
+  less: !core/ndarray-1.1.0
+    data:
+    - [2.0]
+    - [1.05]
+    - [0.5]
+    - [.nan]
+    - [.nan]
+    datatype: float64
+    shape: [5, 1]
+  not_equal: !core/ndarray-1.1.0
+    data:
+    - [7.0]
+    - [7.0]
+    - [0.5]
+    - [7.0]
+    - [.nan]
+    datatype: float64
+    shape: [5, 1]
+  rotation: !core/ndarray-1.1.0
+    data:
+    - [0.24814332448250892, -0.19940555215159012, 0.9479780146637831]
+    - [0.1528394668617152, 0.0004353789886242535, 0.9882509336269625]
+    - [0.4281671154241061, 0.4005098092635229, 0.8101017306197393]
+    - [.nan, .nan, .nan]
+    datatype: float64
+    shape: [4, 3]
+  rotation_xyx: !core/ndarray-1.1.0
+    data:
+    - [0.7693413064548251, 0.5585611939110132, 0.3100376539052737]
+    - [0.6123724356957946, 0.6597396084411711, 0.4355957403991576]
+    - [0.938986691902975, 0.310914702188797, 0.1470919453673761]
+    - [0.5732050807568876, 0.7962401720961754, 0.19348778704285954]
+    datatype: float64
+    shape: [4, 3]
+  to_dircos: !core/ndarray-1.1.0
+    data:
+    - [0.09759000729485331, -0.19518001458970663, 0.9759000729485331]
+    - [0.0, 0.0, 1.0]
+    - [-0.5570860145311556, 0.7427813527082074, 0.3713906763541037]
+    datatype: float64
+    shape: [3, 3]
+  wavelength: !core/ndarray-1.1.0
+    data:
+    - [1.6634207782546988e-06]
+    - [9.980524669528195e-07]
+    datatype: float64
+    shape: [2, 1]
+transforms:
+  angle: !<tag:stsci.edu:jwst_pipeline/grating_equation-1.2.0>
+    groove_density: 150292.7
+    inputs: [lam, alpha_in, beta_in, z]
+    order: -1.0
+    output: angle
+    outputs: [alpha_out, beta_out, zout]
+  equal: !<tag:stsci.edu:jwst_pipeline/logical-1.2.0>
+    compareto: 0.5
+    condition: EQ
+    inputs: [x]
+    outputs: [x]
+    value: 7.0
+  from_dircos: !<tag:stsci.edu:jwst_pipeline/coords-1.2.0>
+    inputs: [x, y, z]
+    model_type: directional2unitless
+    outputs: [x, y]
+  greater: !<tag:stsci.edu:jwst_pipeline/logical-1.2.0>
+    compareto: 1.05
+    condition: GT
+    inputs: [x]
+    outputs: [x]
+    value: .nan
+  less: !<tag:stsci.edu:jwst_pipeline/logical-1.2.0>
+    compareto: -2.2
+    condition: LT
+    inputs: [x]
+    outputs: [x]
+    value: .nan
+  not_equal: !<tag:stsci.edu:jwst_pipeline/logical-1.2.0>
+    compareto: 0.5
+    condition: NE
+    inputs: [x]
+    outputs: [x]
+    value: 7.0
+  rotation: !<tag:stsci.edu:jwst_pipeline/rotation_sequence-1.2.0>
+    angles: [0.02487485736070396, -0.04155698393037499, -0.09728009804304585, -8.75]
+    axes_order: xyzy
+    inputs: [x, y, z]
+    outputs: [x, y, z]
+  rotation_xyx: !<tag:stsci.edu:jwst_pipeline/rotation_sequence-1.2.0>
+    angles: [45.0, -59.99999999999999, 59.99999999999999]
+    axes_order: xyx
+    inputs: [x, y, z]
+    outputs: [x, y, z]
+  to_dircos: !<tag:stsci.edu:jwst_pipeline/coords-1.2.0>
+    inputs: [x, y]
+    model_type: unitless2directional
+    outputs: [x, y, z]
+  wavelength: !<tag:stsci.edu:jwst_pipeline/grating_equation-1.2.0>
+    groove_density: 150292.7
+    inputs: [alpha_in, beta_in, alpha_out]
+    order: -1.0
+    output: wavelength
+    outputs: [lam]
+...

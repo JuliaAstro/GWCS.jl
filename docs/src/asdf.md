@@ -38,7 +38,15 @@ The core parser supports:
 - array-, dictionary-, range-, and transform-backed label mappers and region selectors;
 - the 27 FITS projections that have ASDF tags (all but ZPN; a conic `sigma` is required, as in FITS), 2D rotations,
   native/celestial rotations, Cartesian and spherical rotation sequences, and spherical/Cartesian conversions;
-- explicit inverses;
+- the JWST pipeline (stdatamodels) direction-cosine, rotation-sequence, grating-equation, and logical transforms that
+  NIRSpec WCSs use, written by stdatamodels as `tag:stsci.edu:jwst_pipeline/coords`, `rotation_sequence`,
+  `grating_equation`, and `logical`, versions 0.7.0 through 1.2.0. A logical transform's `compareto` and `value` must
+  be numbers: Python applies arrays element by element to an input array, which has no meaning for one coordinate;
+- explicit inverses, including one whose dimensions differ from its own transform's, as astropy allows. That transform
+  alone has no inverse, but an enclosing `compose` or `concatenate`, or the steps of the WCS, combine it with their other
+  parts' inverses as astropy builds a compound model's inverse. The NIRSpec camera model stores `Mapping((0, 1, 0, 1))`
+  with the inverse `Identity(2)`, and in a NIRSpec slit WCS the stored inverses of two adjacent steps fit only together.
+  A WCS whose stored inverses do not combine into an inverse of the whole WCS raises an error;
 - astropy FITS WCSs (`tag:astropy.org:astropy/wcs/wcs`), which asdf-astropy writes for an `astropy.wcs.WCS` as its FITS
   header. The header is parsed with [`parse_fits_wcs`](@ref), the stored `pixel_shape` is kept, and `pixel_bounds`
   becomes the bounding box.

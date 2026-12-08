@@ -163,7 +163,7 @@ function _to_metadata(transform::AnnotatedTransform, path, registry)
     return _restore_pass_through!(_decorate_metadata(node, properties), transform.pass_through, path, registry)
 end
 
-function _to_metadata(transform::WithInverse, path, registry)
+function _to_metadata(transform::Union{WithInverse,_MismatchedInverse}, path, registry)
     node = _metadata_mapping(_to_metadata(transform.forward, path, registry), path)
     inverse = _to_metadata(transform.backward, "$path/inverse", registry)
     return _decorate_metadata(node, ("inverse" => inverse,))
@@ -419,6 +419,21 @@ function _serialize_spherical_cartesian(transform::CartesianToSpherical, context
     return Dict("transform_type" => "cartesian_to_spherical", "wrap_lon_at" => transform.wrap_lon_at)
 end
 
+function _serialize_tabular(transform::Tabular{N}, context) where {N}
+    N <= 2 || _metadata_error(metadata_path(context), "only one- and two-dimensional tabular models can be written, as asdf-astropy reads no others")
+    properties = Dict{String,Any}("points" => [_MetadataArray(points) for points in transform.points], "lookup_table" => _MetadataArray(transform.lookup_table),
+        "method" => String(transform.method), "bounds_error" => transform.bounds_error)
+    transform.fill_value === nothing || (properties["fill_value"] = transform.fill_value)
+    return properties
+end
+
+_serialize_jwst_coords(::Unitless2DirCos, context) = Dict("model_type" => "unitless2directional")
+_serialize_jwst_coords(::DirCos2Unitless, context) = Dict("model_type" => "directional2unitless")
+_serialize_jwst_rotation(transform::Rotation3DToGWA, context) = Dict("angles" => _metadata_vector(transform.angles), "axes_order" => String(collect(transform.axes_order)))
+_serialize_jwst_grating(transform::JWSTWavelengthFromGratingEquation, context) = Dict("groove_density" => transform.groove_density, "order" => transform.order, "output" => "wavelength")
+_serialize_jwst_grating(transform::JWSTAngleFromGratingEquation, context) = Dict("groove_density" => transform.groove_density, "order" => transform.order, "output" => "angle")
+_serialize_jwst_logical(transform::Logical, context) = Dict("condition" => String(transform.condition), "compareto" => transform.compareto, "value" => transform.value)
+
 function _serialize_compound_sequence(transforms::Tuple, tag, version, path, registry)
     left = _to_metadata(first(transforms), "$path/forward/1", registry)
     if length(transforms) == 2
@@ -503,6 +518,13 @@ function _register_builtin_transform_serializers!()
     register_transform_serializer!(registry, Rotation3D, "$_ASDF_TRANSFORM_TAG/rotate_sequence_3d", _serialize_rotation; version=v"1.2.0")
     register_transform_serializer!(registry, SphericalToCartesian, "$_GWCS_TAG/spherical_cartesian", _serialize_spherical_cartesian; version=v"1.3.0")
     register_transform_serializer!(registry, CartesianToSpherical, "$_GWCS_TAG/spherical_cartesian", _serialize_spherical_cartesian; version=v"1.3.0")
+    register_transform_serializer!(registry, Tabular, "$_ASDF_TRANSFORM_TAG/tabular", _serialize_tabular; version=v"1.4.0")
+    register_transform_serializer!(registry, Unitless2DirCos, "$_JWST_TAG/coords", _serialize_jwst_coords; version=v"1.2.0")
+    register_transform_serializer!(registry, DirCos2Unitless, "$_JWST_TAG/coords", _serialize_jwst_coords; version=v"1.2.0")
+    register_transform_serializer!(registry, Rotation3DToGWA, "$_JWST_TAG/rotation_sequence", _serialize_jwst_rotation; version=v"1.2.0")
+    register_transform_serializer!(registry, JWSTWavelengthFromGratingEquation, "$_JWST_TAG/grating_equation", _serialize_jwst_grating; version=v"1.2.0")
+    register_transform_serializer!(registry, JWSTAngleFromGratingEquation, "$_JWST_TAG/grating_equation", _serialize_jwst_grating; version=v"1.2.0")
+    register_transform_serializer!(registry, Logical, "$_JWST_TAG/logical", _serialize_jwst_logical; version=v"1.2.0")
     register_transform_serializer!(registry, ComposedTransform, "$_ASDF_TRANSFORM_TAG/compose", _serialize_composed; version=v"1.4.0")
     register_transform_serializer!(registry, ParallelTransform, "$_ASDF_TRANSFORM_TAG/concatenate", _serialize_parallel; version=v"1.4.0")
     register_transform_serializer!(registry, FixedInputsTransform, "$_ASDF_TRANSFORM_TAG/fix_inputs", _serialize_fixed_inputs; version=v"1.4.0")

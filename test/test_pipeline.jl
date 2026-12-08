@@ -58,6 +58,16 @@ GWCS.compile_transform(::PipelineCompileFailure) = error("pipeline compilation f
 
     @test_throws "frame names must be unique" WCS(Step(detector, detector_to_focal), Step(detector))
     @test_throws DimensionMismatch WCS(Step(detector, Shift(1.0)), Step(world))
+    # An intermediate frame need not match its transforms, as the NIRSpec gwa frame does not; the ends and the chain must.
+    to_cosines = compose(SphericalToCartesian(), Rotation3D([10.0], "z"))
+    loose = WCS(Step(detector, to_cosines), Step(Frame2D(name="cosines"), CartesianToSpherical()), Step(world))
+    @test pixel_to_world(loose, 30.0, 20.0) ≈ SVector(20.0, 20.0)
+    @test world_to_pixel(loose, 20.0, 20.0) ≈ SVector(30.0, 20.0)
+    @test transform(loose, "detector", "cosines", 30.0, 20.0) ≈ to_cosines(SVector(30.0, 20.0))
+    @test get_transform(loose, "cosines", "cosines") === IdentityTransform{3}()
+    @test transform(loose, "world", "cosines", 20.0, 20.0) ≈ to_cosines(SVector(30.0, 20.0))
+    @test_throws "transform from frame detector has 3 outputs but the transform from frame cosines expects 2 inputs" WCS(Step(detector, to_cosines), Step(Frame2D(name="cosines"), Shift(1.0) & Shift(1.0)), Step(world))
+    @test_throws "transform from frame cosines has 3 outputs but frame world has 2 axes" WCS(Step(detector, to_cosines), Step(Frame2D(name="cosines"), IdentityTransform{3}()), Step(world))
 
     sliced = fix_inputs(wcs, "y" => 20.0)
     @test pixel_n_dim(sliced) == 1

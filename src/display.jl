@@ -33,7 +33,7 @@ function Base.show(io::IO, transform::ParallelTransform)
     print(io, ")")
 end
 
-function Base.show(io::IO, transform::WithInverse)
+function Base.show(io::IO, transform::Union{WithInverse,_MismatchedInverse})
     print(io, "WithInverse(")
     show(io, transform.forward)
     print(io, ", inverse=")
@@ -88,7 +88,7 @@ function _show_transform_tree(io::IO, transform::Union{ComposedTransform,Paralle
     end
 end
 
-function _show_transform_tree(io::IO, transform::WithInverse, indent)
+function _show_transform_tree(io::IO, transform::Union{WithInverse,_MismatchedInverse}, indent)
     print(io, " "^indent, "WithInverse\n", " "^(indent + 2), "forward:\n")
     _show_transform_tree(io, transform.forward, indent + 4)
     print(io, '\n', " "^(indent + 2), "inverse:\n")

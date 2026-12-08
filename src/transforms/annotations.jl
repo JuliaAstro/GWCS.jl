@@ -78,11 +78,14 @@ transform_name(transform::AnnotatedTransform) = transform.name
 input_names(transform::AnnotatedTransform) = transform.inputs
 output_names(transform::AnnotatedTransform) = transform.outputs
 
-function inverse_transform(transform::AnnotatedTransform)
-    inverse = _inverse_transform_checked(transform.transform)
-    inverse isa NoInverse && return inverse
+function _partial_inverse(transform::AnnotatedTransform)
+    inverse = _partial_inverse(transform.transform)
+    # The swapped names fit only an inverse of matching dimensions.
+    (inverse isa NoInverse || !_inverse_fits(transform, inverse)) && return inverse
     return AnnotatedTransform(inverse; name=transform.name, inputs=transform.outputs, outputs=transform.inputs)
 end
+
+inverse_transform(transform::AnnotatedTransform) = _fitting_inverse(transform, _partial_inverse(transform))
 
 function compile_transform(transform::AnnotatedTransform)
     compiled = _compile_transform_checked(transform.transform)
