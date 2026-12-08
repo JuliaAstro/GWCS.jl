@@ -12,8 +12,10 @@ function FITSLookupTable(data::AbstractArray{<:Any,N}, axes::NTuple{N,Int}, ::Va
     isempty(data) && throw(ArgumentError("lookup table data must not be empty"))
     allunique(axes) || throw(ArgumentError("lookup table axes must be distinct"))
     all(>(0), axes) || throw(ArgumentError("lookup table axes must be positive"))
-    values = float.(data)
-    T = eltype(values)
+    # Float32 tables (as FITS images often store them) are kept in Float64 so CRPIX, CRVAL, CDELT, and the
+    # interpolation are not rounded to Float32, as in astropy.
+    T = promote_type(float(eltype(data)), Float64)
+    values = Array{T}(data)
     reference_pixel = SVector{N,T}(crpix)
     reference_value = SVector{N,T}(crval)
     increment = SVector{N,T}(cdelt)
@@ -178,8 +180,9 @@ function _tabular_fractional_index(index, value)
 end
 
 @inline function _tabular_cell(coordinate, length)
-    length == 1 && return 1, 1, zero(coordinate)
     T = typeof(coordinate)
+    # A NaN weight on a one-point axis keeps the NaN of a coordinate outside it.
+    length == 1 && return 1, 1, T(0.5) <= coordinate <= T(1.5) ? zero(T) : T(NaN)
     # Outside the table (or NaN) gives a NaN weight, so the interpolated value is NaN.
     T(0.5) <= coordinate <= T(length) + T(0.5) || return 1, 2, T(NaN)
     lower = floor(Int, coordinate)
@@ -260,7 +263,9 @@ function inverse_transform(transform::FITSTabularTransform{N}) where {N}
     return FITSTabularInverse{N,typeof(transform.tables),typeof(transform.scales)}(transform.tables, transform.scales)
 end
 
-_tabular_monotonic(values) = length(values) <= 1 || values[1] != values[end] &&
+# A one-point table has no inverse. A plateau has one, as in WCSLIB's tabs2x, which takes the first interval that
+# contains the value.
+_tabular_monotonic(values) = length(values) > 1 && values[1] != values[end] &&
     (all(i -> values[i] <= values[i + 1], 1:(length(values) - 1)) || all(i -> values[i] >= values[i + 1], 1:(length(values) - 1)))
 
 @inline function (transform::FITSTabularInverse{N})(coords::StaticVector{N}) where {N}
@@ -275,3 +280,89 @@ _tabular_monotonic(values) = length(values) <= 1 || values[1] != values[end] &&
 end
 
 inverse_transform(transform::FITSTabularInverse{N}) where {N} = FITSTabularTransform(Val(N), transform.tables, transform.scales)
+
+"""
+    Tabular(points, lookup_table; method=:linear, bounds_error=true, fill_value=NaN)
+
+Interpolation in the `N`-dimensional array `lookup_table` on the rectilinear grid whose axis `d` has the coordinates
+`points[d]`, which must be strictly ascending or descending and match `size(lookup_table, d)`. The `N` inputs are in
+axis order. `method` is `:linear`, multilinear interpolation, or `:nearest`, which takes the lower point at a tie.
+
+A coordinate outside the grid gives `NaN` when `bounds_error` is `true`; otherwise it gives `fill_value`, or, when
+`fill_value` is `nothing`, extrapolates linearly from the edge cell (`:nearest` takes the edge value). A `NaN` input
+gives `NaN`. Along an axis with one point, every other coordinate is outside the grid. A one-dimensional table that is
+strictly monotonic has an inverse that swaps `points` and `lookup_table`; otherwise there is none. Invalid grids
+throw an `ArgumentError`, and a mismatched size a `DimensionMismatch`.
+
+Python equivalent: `astropy.modeling.models.Tabular1D` and `Tabular2D`, which use `scipy.interpolate.interpn` and raise
+an error rather than return `NaN` for a coordinate outside the grid when `bounds_error` is `true`; GWCS.jl does not
+support their `"splinef2d"` method.
+"""
+struct Tabular{N,T<:AbstractFloat,A<:AbstractArray{T,N},F<:Union{Nothing,T}} <: AbstractTransform{N,1}
+    points::NTuple{N,Vector{T}}
+    lookup_table::A
+    method::Symbol
+    bounds_error::Bool
+    fill_value::F
+end
+
+function Tabular(points, lookup_table::AbstractArray{<:Real,N}; method=:linear, bounds_error=true, fill_value=NaN) where {N}
+    length(points) == N || throw(DimensionMismatch("a $N-dimensional lookup table needs $N point arrays, got $(length(points))"))
+    T = float(promote_type(eltype(lookup_table), map(eltype, Tuple(points))...))
+    symbol = Symbol(method)
+    symbol in (:linear, :nearest) || throw(ArgumentError("tabular method must be linear or nearest, got $(repr(method))"))
+    table = Array{T,N}(lookup_table)
+    grid = ntuple(d -> Vector{T}(points[d]), Val(N))
+    for d in 1:N
+        length(grid[d]) == size(table, d) || throw(DimensionMismatch("tabular axis $d has $(length(grid[d])) points and $(size(table, d)) values"))
+        isempty(grid[d]) && throw(ArgumentError("tabular axis $d has no points"))
+        all(i -> grid[d][i] < grid[d][i + 1], 1:(length(grid[d]) - 1)) && continue
+        all(i -> grid[d][i] > grid[d][i + 1], 1:(length(grid[d]) - 1)) || throw(ArgumentError("tabular points along axis $d must be strictly ascending or descending"))
+        # Stored ascending, as scipy does, so the interval search needs one ordering.
+        reverse!(grid[d])
+        table = reverse(table; dims=d)
+    end
+    fill = fill_value === nothing ? nothing : T(fill_value)
+    return Tabular{N,T,typeof(table),typeof(fill)}(grid, table, symbol, Bool(bounds_error), fill)
+end
+
+# The interval `grid[i] <= x <= grid[i + 1]` and the fraction of it below `x`, clamped to the edge intervals, as scipy's
+# `find_interval_ascending` finds it. A one-point axis has the degenerate cell `(1, 1)`.
+@inline function _grid_cell(grid, x)
+    n = length(grid)
+    n == 1 && return 1, 1, zero(x)
+    i = clamp(searchsortedlast(grid, x), 1, n - 1)
+    return i, i + 1, (x - grid[i]) / (grid[i + 1] - grid[i])
+end
+
+@inline function (transform::Tabular{N})(coords::StaticVector{N}) where {N}
+    T = _evaluation_type(promote_type(eltype(coords), eltype(transform.lookup_table)))
+    x = ntuple(d -> T(coords[d]), Val(N))
+    any(isnan, x) && return SVector(T(NaN))
+    if any(d -> x[d] < first(transform.points[d]) || x[d] > last(transform.points[d]), ntuple(identity, Val(N)))
+        transform.bounds_error && return SVector(T(NaN))
+        transform.fill_value === nothing || return SVector(T(transform.fill_value))
+    end
+    cells = ntuple(d -> _grid_cell(transform.points[d], x[d]), Val(N))
+    if transform.method === :nearest
+        return SVector(T(transform.lookup_table[ntuple(d -> cells[d][3] <= 0.5 ? cells[d][1] : cells[d][2], Val(N))...]))
+    end
+    # scipy's order: corners with the first axis varying slowest, each weight a product in axis order.
+    total = zero(T)
+    for corner in 0:(2^N - 1)
+        high = ntuple(d -> isodd(corner >> (N - d)), Val(N))
+        weight = one(T)
+        for d in 1:N
+            weight *= high[d] ? cells[d][3] : 1 - cells[d][3]
+        end
+        total += transform.lookup_table[ntuple(d -> high[d] ? cells[d][2] : cells[d][1], Val(N))...] * weight
+    end
+    return SVector(total)
+end
+
+function inverse_transform(transform::Tabular{1})
+    values = transform.lookup_table
+    monotonic = all(i -> values[i] < values[i + 1], 1:(length(values) - 1)) || all(i -> values[i] > values[i + 1], 1:(length(values) - 1))
+    monotonic && length(values) > 1 || return NoInverse()
+    return Tabular((values,), only(transform.points); transform.method, transform.bounds_error, transform.fill_value)
+end

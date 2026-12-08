@@ -43,7 +43,7 @@ for family in ("compose", "concatenate", "add", "subtract", "multiply", "divide"
                "zenithal_perspective", "slant_zenithal_perspective", "stereographic", "slant_orthographic", "zenithal_equidistant", "zenithal_equal_area", "airy",
                "plate_carree", "cylindrical_equal_area", "cylindrical_perspective", "mercator", "sanson_flamsteed", "parabolic", "molleweide", "hammer_aitoff",
                "polyconic", "conic_perspective", "conic_equidistant", "conic_equal_area", "conic_orthomorphic", "bonne_equal_area", "tangential_spherical_cube",
-               "cobe_quad_spherical_cube", "quad_spherical_cube", "healpix", "healpix_polar", "rotate3d", "rotate2d", "constant", "fix_inputs", "remap_axes", "polynomial", "rotate_sequence_3d")
+               "cobe_quad_spherical_cube", "quad_spherical_cube", "healpix", "healpix_polar", "rotate3d", "rotate2d", "constant", "fix_inputs", "remap_axes", "polynomial", "tabular", "rotate_sequence_3d")
     registered = registered_versions(registry, "tag:stsci.edu:asdf/transform/$family")
     available = available_versions(transform_root, family)
     registered == available || error("$family versions differ: GWCS.jl has $registered, schema package has $available")
@@ -66,6 +66,13 @@ for family in ("bounding_box", "compound_bounding_box")
     registered = registry.schemas["tag:stsci.edu:asdf/transform/property/$family"].versions
     available = available_versions(property_root, family)
     registered == available || error("$family versions differ: GWCS.jl has $registered, schema package has $available")
+end
+
+jwst_root = joinpath(resource_path("stdatamodels.jwst.transforms.resources"), "schemas", "stsci.edu", "jwst_pipeline")
+for family in ("coords", "rotation_sequence", "grating_equation", "logical")
+    registered = registered_versions(registry, "tag:stsci.edu:jwst_pipeline/$family")
+    available = available_versions(jwst_root, family)
+    registered == available || error("JWST $family versions differ: GWCS.jl has $registered, schema package has $available")
 end
 
 coordinate_root = joinpath(resource_path("asdf_coordinates_schemas.resources"), "schemas", "frames")

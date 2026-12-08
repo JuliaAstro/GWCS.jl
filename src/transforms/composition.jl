@@ -89,11 +89,15 @@ end
 
 Base.:|(first::AbstractTransform, second::AbstractTransform) = compose(first, second)
 
-function inverse_transform(transform::ComposedTransform)
-    inverses = map(_inverse_transform_checked, reverse(transform.transforms))
+function _partial_inverse(transform::ComposedTransform)
+    inverses = map(_partial_inverse, reverse(transform.transforms))
     any(inverse -> inverse isa NoInverse, inverses) && return NoInverse()
+    # Explicit inverses of mismatched dimensions need not chain; then there is no inverse.
+    all(i -> output_dimension(inverses[i]) == input_dimension(inverses[i + 1]), 1:(length(inverses) - 1)) || return NoInverse()
     return compose(inverses...)
 end
+
+inverse_transform(transform::ComposedTransform) = _fitting_inverse(transform, _partial_inverse(transform))
 
 @inline _inverse_initialize_composed(::Tuple{}, coords, used) = (coords, used)
 
@@ -234,11 +238,13 @@ end
 
 Base.:&(first::AbstractTransform, second::AbstractTransform) = parallel(first, second)
 
-function inverse_transform(transform::ParallelTransform)
-    inverses = map(_inverse_transform_checked, transform.transforms)
+function _partial_inverse(transform::ParallelTransform)
+    inverses = map(_partial_inverse, transform.transforms)
     any(inverse -> inverse isa NoInverse, inverses) && return NoInverse()
     return parallel(inverses...)
 end
+
+inverse_transform(transform::ParallelTransform) = _fitting_inverse(transform, _partial_inverse(transform))
 
 @inline _inverse_initialize_parallel(::Tuple{}, coords, input_offset, output_offset) = ((), false)
 

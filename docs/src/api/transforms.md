@@ -46,6 +46,7 @@ Rotation3D
 Polynomial1D
 Polynomial2D
 degree
+Tabular
 CallableTransform
 ```
 
@@ -59,6 +60,17 @@ CelestialToNative
 IntermediateToNative
 NativeToIntermediate
 celestial_transform
+```
+
+## JWST pipeline transforms
+
+```@docs
+Unitless2DirCos
+DirCos2Unitless
+Rotation3DToGWA
+JWSTWavelengthFromGratingEquation
+JWSTAngleFromGratingEquation
+Logical
 ```
 
 ## Projections

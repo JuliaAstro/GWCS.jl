@@ -3,7 +3,7 @@ using Logging
 using GWCS: AbstractTransform, AffineTransform, AiryProjection, AnnotatedTransform, ArithmeticTransform, BoundingBox, CompositeFrame,
             CompoundBoundingBox, CoordinateFrame, FixedInputsTransform, GnomonicProjection, IdentityTransform, IntermediateToNative,
             NativeToIntermediate, PIXEL, Rotation3D, SPATIAL, SPECTRAL, STOKES, SlantOrthographic, SlantZenithalPerspective, StereographicProjection,
-            TIME, ZenithalEqualArea, ZenithalEquidistant, ZenithalPerspective, axis_names, axis_physical_types, axis_units, bounded_axes, bounds,
+            TIME, Tabular, ZenithalEqualArea, ZenithalEquidistant, ZenithalPerspective, axis_names, axis_physical_types, axis_units, bounded_axes, bounds,
             default_transform_registry, fix_inputs, ignored_axes, input_dimension, input_names, inverse_transform, offset_to_time, output_names,
             parse_transform, selector_axes, selector_ignored, to_metadata, transform, transform_name
 
@@ -388,6 +388,71 @@ end
     end
 end
 
+@testset "ASDF explicit inverses of mismatched dimensions" begin
+    # The NIRSpec camera model's layout: no stored inverse here fits its own node; only their composition fits the whole.
+    inmap = """
+      - !<tag:stsci.edu:asdf/transform/remap_axes-1.4.0>
+        mapping: [0, 1, 0, 1]
+        inverse: !<tag:stsci.edu:asdf/transform/identity-1.4.0> {n_dims: 2}
+    """
+    polynomials = """
+      - !<tag:stsci.edu:asdf/transform/concatenate-1.3.0>
+        forward:
+          - !<tag:stsci.edu:asdf/transform/polynomial-1.2.0>
+            coefficients: [[0.0, 0.0], [2.0, 0.0]]
+            inverse: !<tag:stsci.edu:asdf/transform/polynomial-1.2.0> {coefficients: [[0.0, 0.0], [0.5, 0.0]]}
+          - !<tag:stsci.edu:asdf/transform/polynomial-1.2.0>
+            coefficients: [[0.0, 3.0], [0.0, 0.0]]
+            inverse: !<tag:stsci.edu:asdf/transform/polynomial-1.2.0> {coefficients: [[0.0, 0.25], [0.0, 0.0]]}
+    """
+    outmap = """
+      - !<tag:stsci.edu:asdf/transform/identity-1.4.0>
+        n_dims: 2
+        inverse: !<tag:stsci.edu:asdf/transform/remap_axes-1.4.0> {mapping: [0, 1, 0, 1]}
+    """
+    compose_yaml(parts...) = "!<tag:stsci.edu:asdf/transform/compose-1.3.0>\nforward:\n" * join(parts)
+    nested = "  - " * replace(compose_yaml(inmap, polynomials), "\n" => "\n    ") * "\n"
+    for metadata in (compose_yaml(inmap, polynomials, outmap), compose_yaml(nested, outmap))
+        camera = parse_transform(GWCS._load_tagged_yaml(metadata))
+        @test camera(SVector(1.0, 2.0)) == SVector(2.0, 6.0)
+        @test inverse_transform(camera)(SVector(2.0, 6.0)) == SVector(1.0, 1.5)
+        @test inverse_transform(parse_transform(to_metadata(camera)))(SVector(2.0, 6.0)) == SVector(1.0, 1.5)
+    end
+
+    # A stored inverse that no enclosing composition resolves leaves its transform without one, as in astropy.
+    @test !GWCS.has_inverse(parse_transform(GWCS._load_tagged_yaml(compose_yaml(inmap, polynomials))))
+    @test !GWCS.has_inverse(parse_transform(GWCS._load_tagged_yaml("""
+    !<tag:stsci.edu:asdf/transform/remap_axes-1.4.0>
+    mapping: [0, 1, 0, 1]
+    inverse: !<tag:stsci.edu:asdf/transform/identity-1.4.0> {n_dims: 2}
+    """)))
+    @test !GWCS.has_inverse(parse_transform(GWCS._load_tagged_yaml(compose_yaml(outmap, outmap))))
+    # A part without an inverse leaves the composition without one, and a node's own inverse replaces the parts'.
+    no_inverse = replace(polynomials, r"\n *inverse: [^\n]*" => "")
+    @test inverse_transform(parse_transform(GWCS._load_tagged_yaml(compose_yaml(inmap, no_inverse, outmap)))) isa GWCS.NoInverse
+    explicit = parse_transform(GWCS._load_tagged_yaml(compose_yaml(inmap, polynomials) * "inverse: !<tag:stsci.edu:asdf/transform/identity-1.4.0> {n_dims: 2}\n"))
+    @test inverse_transform(explicit)(SVector(2.0, 6.0)) == SVector(2.0, 6.0)
+    # Even when the parts' inverses do not combine, here or in a nested composition.
+    replaced = compose_yaml(outmap, outmap) * "inverse: !<tag:stsci.edu:asdf/transform/identity-1.4.0> {n_dims: 2}\n"
+    @test inverse_transform(parse_transform(GWCS._load_tagged_yaml(replaced)))(SVector(2.0, 6.0)) == SVector(2.0, 6.0)
+    nested_failure = "  - " * replace(compose_yaml(outmap, outmap), "\n" => "\n    ") * "\n"
+    @test inverse_transform(parse_transform(GWCS._load_tagged_yaml(compose_yaml(nested_failure) * "inverse: !<tag:stsci.edu:asdf/transform/identity-1.4.0> {n_dims: 2}\n")))(SVector(2.0, 6.0)) == SVector(2.0, 6.0)
+
+    # Across the steps of a WCS, as in a NIRSpec slit WCS: neither step's stored inverse fits it, but together they do.
+    first_step = parse_transform(GWCS._load_tagged_yaml(compose_yaml(inmap, polynomials)))
+    second_step = parse_transform(GWCS._load_tagged_yaml(compose_yaml(outmap)))
+    wcs = WCS(GWCS.Step(GWCS.Frame2D(name="detector"), first_step), GWCS.Step(GWCS.Frame2D(name="middle"), second_step), GWCS.Step(GWCS.Frame2D(name="world")))
+    @test world_to_pixel(wcs, SVector(2.0, 6.0)) == SVector(1.0, 1.5)
+    @test GWCS.get_transform(wcs, "world", "detector")(SVector(2.0, 6.0)) == SVector(1.0, 1.5)
+    @test GWCS.get_transform(wcs, "middle", "detector") isa GWCS.NoInverse && GWCS.get_transform(wcs, "world", "middle") isa GWCS.NoInverse
+    written = parse_wcs(to_metadata(wcs))
+    @test world_to_pixel(written, SVector(2.0, 6.0)) == SVector(1.0, 1.5)
+    # Each stored inverse is written back on the node that stored it.
+    @test to_metadata(written) == to_metadata(wcs)
+    @test_throws "the explicit inverses of the pipeline's transforms do not combine into an inverse of the 2 -> 2 pipeline" WCS(GWCS.Step(GWCS.Frame2D(name="detector"), first_step), GWCS.Step(GWCS.Frame2D(name="world")))
+    @test_throws "the explicit inverses of the pipeline's transforms do not combine" WCS(GWCS.Step(GWCS.Frame2D(name="detector"), second_step), GWCS.Step(GWCS.Frame2D(name="middle"), second_step), GWCS.Step(GWCS.Frame2D(name="world")))
+end
+
 @testset "ASDF transform parser parity" begin
     default_identity = parse_transform(GWCS._load_tagged_yaml("""
     !<tag:stsci.edu:asdf/transform/identity-1.0.0> {}
@@ -728,4 +793,147 @@ end
     end
     @test pixel_to_world_jacobian(fiducial, 0.0, 0.0) ≈ [1 / cosd(45.0) 0; 0 1] rtol=1e-14
     @test world_to_pixel_jacobian(fiducial, pixel_to_world(fiducial, 0.0, 0.0)) ≈ [cosd(45.0) 0; 0 1] rtol=1e-14
+end
+
+@testset "JWST pipeline transforms" begin
+    fixture = with_logger(NullLogger()) do
+        ASDF.load(joinpath(@__DIR__, "fixtures", "jwst_transforms.asdf"); extensions=true)
+    end
+    columns(matrix) = (SVector{size(matrix, 1)}(matrix[:, j]) for j in axes(matrix, 2))
+    # stdatamodels writes each transform, and the references are its own evaluations, so the results agree bit for bit.
+    matches(result, reference) = all(((a, b),) -> isequal(a, b), zip(result, reference))
+    for (name, node) in fixture["transforms"]
+        transform = parse_transform(node)
+        written = parse_transform(to_metadata(transform))
+        for (input, output) in zip(columns(fixture["inputs"][name][]), columns(fixture["outputs"][name][]))
+            @test matches(transform(input), output)
+            @test matches(written(input), output)
+        end
+        haskey(fixture["inverse_outputs"], name) || continue
+        for (output, inverse) in zip(columns(fixture["outputs"][name][]), columns(fixture["inverse_outputs"][name][]))
+            @test matches(inverse_transform(transform)(output), inverse)
+        end
+    end
+
+    @test inverse_transform(GWCS.Unitless2DirCos())(GWCS.Unitless2DirCos()(SVector(0.1, -0.2))) ≈ SVector(0.1, -0.2) rtol=1e-15
+    @test !GWCS.has_inverse(GWCS.JWSTWavelengthFromGratingEquation(150292.7, -1.0))
+    @test !GWCS.has_inverse(GWCS.Logical(:GT, 1.0, NaN))
+    @test GWCS.Logical("ne", 0.5, 7.0)(SVector(NaN)) |> only |> isnan
+    @test GWCS.transform_dependencies(GWCS.JWSTAngleFromGratingEquation(150292.7, -1.0)) == Bool[1 1 0 0; 0 0 1 0; 1 1 1 0]
+    rotation = GWCS.Rotation3DToGWA([0.0249, -0.0416, -0.0973, -8.75], "xyzy")
+    @test GWCS.transform_jacobian(rotation, SVector(0.1, -0.2, sqrt(0.95))) ≈ GWCS.ForwardDiff.jacobian(x -> rotation(SVector{3}(x)), [0.1, -0.2, sqrt(0.95)])
+    allocated_jwst(transform, coords) = @allocated transform(coords)
+    for (transform, coords) in ((rotation, SVector(0.1, -0.2, sqrt(0.95))), (GWCS.Logical(:LT, -2.2, NaN), SVector(-3.0)),
+                                (GWCS.JWSTAngleFromGratingEquation(150292.7, -1.0), SVector(1.5e-6, 0.1, -0.2, 0.9)))
+        @inferred transform(coords)
+        allocated_jwst(transform, coords)
+        @test allocated_jwst(transform, coords) == 0
+    end
+
+    jwst(tag, body) = GWCS._load_tagged_yaml("!<tag:stsci.edu:jwst_pipeline/$tag>\n$body")
+    @test_throws "expected one of to_dircos, unitless2directional, from_dircos, directional2unitless, got cosines at transform/model_type" parse_transform(jwst("coords-1.1.0", "model_type: cosines"))
+    @test_throws "the number of angles must match axes_order at transform" parse_transform(jwst("rotation_sequence-1.1.0", "angles: [1.0, 2.0]\naxes_order: xyz"))
+    @test_throws "rotation axes must contain only x, y, or z at transform/axes_order" parse_transform(jwst("rotation_sequence-1.1.0", "angles: [1.0, 2.0]\naxes_order: xw"))
+    @test_throws "missing required property output" parse_transform(jwst("grating_equation-1.1.0", "groove_density: 1.0\norder: 1"))
+    @test_throws "arrays, which apply element by element to an input array, are not supported at transform/compareto" parse_transform(jwst("logical-1.1.0", "condition: GT\ncompareto: [1.0, 2.0]\nvalue: 0.0"))
+    @test_throws "expected one of GT, LT, EQ, NE, got GE at transform/condition" parse_transform(jwst("logical-1.1.0", "condition: GE\ncompareto: 1.0\nvalue: 0.0"))
+    @test parse_transform(jwst("logical-0.7.0", "condition: gt\ncompareto: 1.0\nvalue: 0.0"))(SVector(2.0)) == SVector(0.0)
+    @test_throws "unsupported transform tag version" parse_transform(jwst("logical-1.3.0", "condition: GT\ncompareto: 1.0\nvalue: 0.0"))
+end
+
+@testset "ASDF tabular transforms" begin
+    fixture = with_logger(NullLogger()) do
+        ASDF.load(joinpath(@__DIR__, "fixtures", "tabular.asdf"); extensions=true)
+    end
+    columns(matrix) = (SVector{size(matrix, 1)}(matrix[:, j]) for j in axes(matrix, 2))
+    # scipy sums 2D corners in another association when its fast path applies, so 2D values agree to an ulp.
+    matches(result, reference) = isequal(result, reference) || abs(result - reference) <= 2eps(max(1.0, abs(reference)))
+    for (name, node) in fixture["transforms"]
+        transform = parse_transform(node)
+        written = parse_transform(to_metadata(transform))
+        for (input, output) in zip(columns(fixture["inputs"][name][]), columns(fixture["outputs"][name][]))
+            @test matches(only(transform(input)), only(output))
+            @test matches(only(written(input)), only(output))
+        end
+        @test GWCS.has_inverse(transform) == haskey(fixture["inverse_outputs"], name)
+        haskey(fixture["inverse_outputs"], name) || continue
+        for (output, inverse) in zip(columns(fixture["outputs"][name][]), columns(fixture["inverse_outputs"][name][]))
+            @test matches(only(inverse_transform(transform)(output)), only(inverse))
+        end
+    end
+
+    # Where Python raises for bounds_error=True, the transform gives NaN.
+    bounded = Tabular(([0.0, 1.0, 2.5],), [1.0, 3.0, 2.0])
+    @test isnan(only(bounded(SVector(-0.5))))
+    @test isnan(only(bounded(SVector(NaN))))
+    @test bounded(SVector(1.75)) == SVector(2.5)
+    @test bounded(SVector(1.75f0)) isa SVector{1,Float64}
+    @test GWCS.transform_jacobian(bounded, SVector(1.75)) ≈ fill(-1 / 1.5, 1, 1) rtol=1e-15
+    plane = Tabular(([0.0, 1.0], [0.0, 2.0, 3.0]), [1.0 2.0 4.0; 3.0 5.0 6.0]; bounds_error=false, fill_value=nothing)
+    allocated_tabular(transform, coords) = @allocated transform(coords)
+    for (transform, coords) in ((bounded, SVector(1.75)), (plane, SVector(0.25, 2.5)))
+        @inferred transform(coords)
+        allocated_tabular(transform, coords)
+        @test allocated_tabular(transform, coords) == 0
+    end
+    @test plane(SVector(0.25, 2.5)) ≈ SVector(0.75 * 3.0 + 0.25 * 5.5)
+    @test_throws "tabular points along axis 2 must be strictly ascending or descending" Tabular(([0.0, 1.0], [0.0, 2.0, 2.0]), ones(2, 3))
+    @test_throws "tabular axis 1 has 3 points and 2 values" Tabular(([0.0, 1.0, 2.0], [0.0, 2.0, 3.0]), ones(2, 3))
+    @test_throws "tabular method must be linear or nearest, got :cubic" Tabular(([0.0, 1.0],), [1.0, 2.0]; method=:cubic)
+    @test_throws "only one- and two-dimensional tabular models can be written" to_metadata(Tabular(([0.0, 1.0], [0.0, 1.0], [0.0, 1.0]), ones(2, 2, 2)))
+
+    tabular(body) = GWCS._load_tagged_yaml("!<tag:stsci.edu:asdf/transform/tabular-1.4.0>\n$body")
+    @test_throws "the splinef2d tabular method is not supported at transform/method" parse_transform(tabular("lookup_table: [1.0, 2.0]\npoints: [[0.0, 1.0]]\nmethod: splinef2d"))
+    @test_throws "missing required property points" parse_transform(tabular("lookup_table: [1.0, 2.0]"))
+    @test_throws "a 1-dimensional lookup table needs 1 point arrays, got 2 at transform/points" parse_transform(tabular("lookup_table: [1.0, 2.0]\npoints: [[0.0, 1.0], [0.0, 1.0]]"))
+    @test_throws "tabular points along axis 1 must be strictly ascending or descending at transform" parse_transform(tabular("lookup_table: [1.0, 2.0]\npoints: [[1.0, 1.0]]"))
+    @test_throws "tabular points and lookup tables with units are not supported at transform/lookup_table" parse_transform(tabular("""
+    lookup_table: !<tag:stsci.edu:asdf/unit/quantity-1.2.0> {value: [1.0, 2.0], unit: m}
+    points: [[0.0, 1.0]]
+    """))
+    # The schema's defaults, and extrapolation without a fill value, as asdf-astropy reads it.
+    defaults = parse_transform(tabular("lookup_table: [1.0, 2.0]\npoints: [[0.0, 1.0]]"))
+    @test defaults.method === :linear && defaults.bounds_error && defaults.fill_value === nothing
+end
+
+@testset "Python GWCS example WCSs" begin
+    # Python GWCS's docs/gwcs/wcs_examples.asdf: an imaging WCS and a JWST NIRSpec slit WCS, whose `gwa` frame names two
+    # axes for three direction cosines and whose stored inverses fit only across steps.
+    examples, references = with_logger(NullLogger()) do
+        ASDF.load(joinpath(@__DIR__, "fixtures", "gwcs", "wcs_examples.asdf"); extensions=true), ASDF.load(joinpath(@__DIR__, "fixtures", "gwcs", "wcs_examples_references.asdf"); extensions=true)
+    end
+    rows(matrix) = (SVector{size(matrix, 1)}(matrix[:, j]) for j in axes(matrix, 2))
+    matches(result, reference; atol) = all(map((r, p) -> isnan(r) && isnan(p) || isapprox(r, p; atol, rtol=1e-12), result, reference))
+    for name in ("image_wcs", "slit_wcs")
+        wcs = parse_wcs(examples[name])
+        written = parse_wcs(to_metadata(wcs))
+        for (pixel, world, inverse) in zip(rows(references["pixels"][name][]), rows(references["world"][name][]), rows(references["inverse"][name][]))
+            @test matches(pixel_to_world(wcs, pixel), world; atol=1e-12)
+            @test matches(pixel_to_world(written, pixel), world; atol=1e-12)
+            all(isfinite, world) || continue
+            # One ulp of the world coordinate is about 1e-10 pixel.
+            @test world_to_pixel(wcs, world; with_bounding_box=false) ≈ inverse atol=1e-9
+            @test world_to_pixel(written, world; with_bounding_box=false) ≈ inverse atol=1e-9
+        end
+    end
+    slit = parse_wcs(examples["slit_wcs"])
+    @test axis_names(GWCS.get_frame(slit, "gwa")) == ("alpha_in", "beta_in")
+    for (frame, values) in references["frames"]
+        for (pixel, reference) in zip(rows(references["pixels"]["slit_wcs"][]), rows(values[]))
+            @test matches(GWCS.transform(slit, "detector", frame, pixel), reference; atol=1e-14)
+        end
+    end
+    # Only the steps after oteip complete the msa_frame step's stored inverse.
+    @test GWCS.get_transform(slit, "oteip", "detector") isa GWCS.NoInverse
+    pixel = SVector(253.0, 9.5)
+    world = pixel_to_world(slit, pixel)
+    # Julia 1.10 cannot infer the nested compositions of this pipeline (feature_list.md).
+    old_inference = VERSION < v"1.11"
+    @test Base.return_types(pixel_to_world, (typeof(slit), typeof(pixel))) == [SVector{3,Float64}] broken=old_inference
+    @test Base.return_types(world_to_pixel, (typeof(slit), typeof(world))) == [SVector{2,Float64}] broken=old_inference
+    allocated_forward(wcs, coords) = @allocated pixel_to_world(wcs, coords)
+    allocated_inverse(wcs, coords) = @allocated world_to_pixel(wcs, coords)
+    allocated_forward(slit, pixel), allocated_inverse(slit, world)
+    @test allocated_forward(slit, pixel) == 0 broken=old_inference
+    @test allocated_inverse(slit, world) == 0 broken=old_inference
 end

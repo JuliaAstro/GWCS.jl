@@ -28,8 +28,11 @@ from the input (pixel) frame to the output (world) frame. Construction validates
 transforms once, for fast repeated evaluation with [`pixel_to_world`](@ref) and [`world_to_pixel`](@ref). A `WCS` is
 immutable; editing functions such as [`set_transform`](@ref) return a new one.
 
-Each step's transform maps its frame's dimension to the next frame's. The last step has no transform, and frame names
-are unique. An invalid pipeline throws an `ArgumentError` or a `DimensionMismatch`.
+Each step's transform maps its frame's coordinates to the next frame's. The input and output frames must have as many
+axes as the transforms that start and end the pipeline. An intermediate frame is not checked against its transforms, as
+in Python GWCS: the JWST pipeline's NIRSpec `gwa` frame names two axes where its transforms carry three direction
+cosines, so the coordinates at such a frame have the transforms' dimension. The last step has no transform, and frame
+names are unique. An invalid pipeline throws an `ArgumentError` or a `DimensionMismatch`.
 
 `pixel_shape` gives the image size along each pixel axis, with `nothing` for an axis without one. `bounding_box`, a
 [`BoundingBox`](@ref) or [`CompoundBoundingBox`](@ref) over the pixel axes, limits the input domain.
@@ -74,18 +77,20 @@ function WCS(steps::Step...; name="", pixel_shape=nothing, bounding_box=nothing)
     length(unique(names)) == length(names) || throw(ArgumentError("frame names must be unique"))
     foreach(step -> _validate_frame_axes_order(step.frame), steps)
 
-    for i in 1:(length(steps) - 1)
-        step = steps[i]
-        next_step = steps[i + 1]
-        input_dimension(step.transform) == frame_dimension(step.frame) || throw(DimensionMismatch("transform from frame $(step.frame.name) expects $(input_dimension(step.transform)) inputs but the frame has $(frame_dimension(step.frame)) axes"))
-        output_dimension(step.transform) == frame_dimension(next_step.frame) || throw(DimensionMismatch("transform from frame $(step.frame.name) has $(output_dimension(step.transform)) outputs but frame $(next_step.frame.name) has $(frame_dimension(next_step.frame)) axes"))
+    # Only the input and output frames must match their transforms: Python GWCS does not check intermediate frames, and
+    # the JWST pipeline's NIRSpec `gwa` frame names two axes where its transforms carry three direction cosines.
+    first_step, last_step = steps[1], steps[end - 1]
+    input_dimension(first_step.transform) == frame_dimension(first_step.frame) || throw(DimensionMismatch("transform from frame $(first_step.frame.name) expects $(input_dimension(first_step.transform)) inputs but the frame has $(frame_dimension(first_step.frame)) axes"))
+    output_dimension(last_step.transform) == frame_dimension(steps[end].frame) || throw(DimensionMismatch("transform from frame $(last_step.frame.name) has $(output_dimension(last_step.transform)) outputs but frame $(steps[end].frame.name) has $(frame_dimension(steps[end].frame)) axes"))
+    for i in 1:(length(steps) - 2)
+        output_dimension(steps[i].transform) == input_dimension(steps[i + 1].transform) || throw(DimensionMismatch("transform from frame $(steps[i].frame.name) has $(output_dimension(steps[i].transform)) outputs but the transform from frame $(steps[i + 1].frame.name) expects $(input_dimension(steps[i + 1].transform)) inputs"))
     end
 
     compiled = ntuple(i -> i == length(steps) ? steps[i] : _with_transform(steps[i], _compile_transform_checked(steps[i].transform)), length(steps))
     forward = compose(map(step -> _numeric_transform(step.transform), compiled[1:(end - 1)])...)
-    backward = _inverse_transform_checked(forward)
     Nin = frame_dimension(first(compiled).frame)
     Nout = frame_dimension(last(compiled).frame)
+    backward = _wcs_inverse(forward, Nin, Nout)
     if bounding_box !== nothing
         bounding_box isa AbstractBoundingBox || throw(ArgumentError("bounding_box must be an AbstractBoundingBox or nothing"))
         input_dimension(bounding_box) == Nin || throw(DimensionMismatch("bounding box has input dimension $(input_dimension(bounding_box)), expected $Nin"))
@@ -96,6 +101,16 @@ function WCS(steps::Step...; name="", pixel_shape=nothing, bounding_box=nothing)
     end)
     inverse_split = backward isa NoInverse && Nin == Nout ? _numerical_inverse_split(forward, bounding_box, shape) : nothing
     return WCS{Nin,Nout,typeof(compiled),typeof(forward),typeof(backward),typeof(bounding_box),typeof(shape),typeof(inverse_split)}(compiled, forward, backward, String(name), shape, bounding_box, inverse_split, _NO_PASS_THROUGH)
+end
+
+# When every step has an inverse, possibly an explicit one of mismatched dimensions (`_MismatchedInverse`), they must
+# combine into an inverse of the whole pipeline.
+function _wcs_inverse(forward, Nin, Nout)
+    backward = _inverse_transform_checked(forward)
+    backward isa NoInverse || return backward
+    parts = forward isa ComposedTransform ? forward.transforms : (forward,)
+    any(part -> _partial_inverse(part) isa NoInverse, parts) && return backward
+    throw(ArgumentError("the explicit inverses of the pipeline's transforms do not combine into an inverse of the $Nin -> $Nout pipeline"))
 end
 
 # Edits that keep the WCS keep its unmodeled metadata.
@@ -473,20 +488,27 @@ append_frame(wcs::WCS, transform::AbstractTransform, frame::AbstractCoordinateFr
 
 Return the transform between two frames of `wcs`, each given by name or as a frame. Toward the output frame it composes
 the steps between them; back toward the input frame it composes their inverses, and gives [`NoInverse`](@ref) when a
-step has none. The same frame twice gives an identity, and a frame not in the pipeline throws an `ArgumentError`.
+step has none or when the steps' stored inverses fit only together with steps outside the range. The same frame twice
+gives an identity, and a frame not in the pipeline throws an `ArgumentError`.
 
 Python equivalent: `gwcs.WCS.get_transform`.
 """
 function get_transform(wcs::WCS, from_frame, to_frame)
     from_index = _frame_index(wcs, from_frame)
     to_index = _frame_index(wcs, to_frame)
-    from_index == to_index && return IdentityTransform{frame_dimension(wcs.steps[from_index].frame)}()
+    from_index == to_index && return IdentityTransform{_coordinate_dimension(wcs, from_index)}()
 
     from_index < to_index && return compose(map(step -> step.transform, wcs.steps[from_index:(to_index - 1)])...)
-    transforms = map(step -> _inverse_transform_checked(step.transform), reverse(wcs.steps[to_index:(from_index - 1)]))
+    transforms = map(step -> _partial_inverse(step.transform), reverse(wcs.steps[to_index:(from_index - 1)]))
     any(transform -> transform isa NoInverse, transforms) && return NoInverse()
-    return compose(transforms...)
+    inverse = compose(transforms...)
+    # Explicit inverses of mismatched dimensions can leave the steps between two frames without an inverse.
+    input_dimension(inverse) == _coordinate_dimension(wcs, from_index) && output_dimension(inverse) == _coordinate_dimension(wcs, to_index) || return NoInverse()
+    return inverse
 end
+
+# The number of coordinates at a frame, which the transforms set: an intermediate frame's own dimension may differ.
+_coordinate_dimension(wcs::WCS, index) = index < length(wcs.steps) ? input_dimension(wcs.steps[index].transform) : output_dimension(wcs.steps[index - 1].transform)
 
 """
     GWCS.transform(wcs, from_frame, to_frame, coords...) -> SVector

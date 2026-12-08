@@ -49,7 +49,7 @@ end
 
 transform_dependencies(::ConstantInverse) = SMatrix{0,1,Bool}()
 transform_dependencies(transform::AnnotatedTransform) = _transform_dependencies_checked(transform.transform)
-transform_dependencies(transform::WithInverse) = _transform_dependencies_checked(transform.forward)
+transform_dependencies(transform::Union{WithInverse,_MismatchedInverse}) = _transform_dependencies_checked(transform.forward)
 
 function transform_dependencies(transform::FixedInputsTransform{Nfree,Nfull,Nout}) where {Nfree,Nfull,Nout}
     dependencies = _transform_dependencies_checked(transform.transform)

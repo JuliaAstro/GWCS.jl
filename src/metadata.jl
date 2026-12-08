@@ -418,11 +418,11 @@ function _parse_constant(node, context)
 end
 
 _asdf_input_names(transform::AnnotatedTransform) = something(input_names(transform), _asdf_input_names(transform.transform))
-_asdf_input_names(transform::WithInverse) = _asdf_input_names(transform.forward)
+_asdf_input_names(transform::Union{WithInverse,_MismatchedInverse}) = _asdf_input_names(transform.forward)
 _asdf_input_names(transform::ComposedTransform) = _asdf_input_names(first(transform.transforms))
 _asdf_input_names(transform::ArithmeticTransform) = something(input_names(transform), _asdf_input_names(transform.left))
 _asdf_output_names(transform::AnnotatedTransform) = something(output_names(transform), _asdf_output_names(transform.transform))
-_asdf_output_names(transform::WithInverse) = _asdf_output_names(transform.forward)
+_asdf_output_names(transform::Union{WithInverse,_MismatchedInverse}) = _asdf_output_names(transform.forward)
 _asdf_output_names(transform::ComposedTransform) = _asdf_output_names(last(transform.transforms))
 _asdf_output_names(transform::ArithmeticTransform) = something(output_names(transform), _asdf_output_names(transform.left))
 
@@ -654,6 +654,32 @@ function _parse_polynomial(node, context)
     _metadata_error(metadata_path(context), "only one- and two-dimensional polynomials are supported")
 end
 
+function _parse_tabular(node, context)
+    path = metadata_path(context)
+    table_node = required_metadata(node, "lookup_table", context)
+    materialized, _ = _array_metadata(table_node, "$path/lookup_table")
+    table = if materialized isa AbstractMatrix || materialized isa AbstractVector && !isempty(materialized) && first(materialized) isa AbstractVector
+        _numeric_matrix(table_node, "$path/lookup_table")
+    elseif materialized isa AbstractVector
+        _numeric_vector(table_node, "$path/lookup_table")
+    else
+        _metadata_error("$path/lookup_table", "only one- and two-dimensional tabular models are supported, as in asdf-astropy")
+    end
+    points = [_numeric_vector(item, "$path/points/$index") for (index, item) in enumerate(required_metadata(node, "points", context))]
+    length(points) == ndims(table) || _metadata_error("$path/points", "a $(ndims(table))-dimensional lookup table needs $(ndims(table)) point arrays, got $(length(points))")
+    # The schema's defaults; a missing fill value means extrapolation, as asdf-astropy reads it.
+    method = _metadata_enum(node, "method", ("linear", "nearest", "splinef2d"), context; default="linear")
+    method == "splinef2d" && _metadata_error(_property_path(context, "method"), "the splinef2d tabular method is not supported")
+    bounds_error = haskey(node, "bounds_error") ? metadata_value(node["bounds_error"]) : true
+    fill_value = haskey(node, "fill_value") ? metadata_value(node["fill_value"]) : nothing
+    try
+        return Tabular(points, table; method, bounds_error, fill_value)
+    catch error
+        error isa Union{ArgumentError,DimensionMismatch} || rethrow()
+        _metadata_error(path, sprint(showerror, error))
+    end
+end
+
 const _EULER_ORDERS = ("zxz", "xyx", "yzy", "zyz", "xzx", "yxy", "xyz", "yzx", "zxy", "xzy", "zyx", "yxz")
 
 function _spherical_rotation(angles, axes_order)
@@ -680,6 +706,33 @@ function _parse_rotation(node, context)
     all(axis -> axis in ('x', 'y', 'z'), axes_order) || _metadata_error(_property_path(context, "axes_order"), "rotation axes must contain only x, y, or z")
     rotation_type == "cartesian" && return Rotation3D(angles, axes_order)
     return _spherical_rotation(angles, axes_order)
+end
+
+function _parse_jwst_coords(node, context)
+    model_type = _metadata_enum(node, "model_type", ("to_dircos", "unitless2directional", "from_dircos", "directional2unitless"), context)
+    return model_type in ("to_dircos", "unitless2directional") ? Unitless2DirCos() : DirCos2Unitless()
+end
+
+function _parse_jwst_rotation_sequence(node, context)
+    angles = _numeric_vector(_metadata_property(node, "angles", context), _property_path(context, "angles"))
+    axes_order = _metadata_string(node, "axes_order", context)
+    length(angles) == length(axes_order) || _metadata_error(metadata_path(context), "the number of angles must match axes_order")
+    all(axis -> axis in ('x', 'y', 'z'), axes_order) || _metadata_error(_property_path(context, "axes_order"), "rotation axes must contain only x, y, or z")
+    return Rotation3DToGWA(angles, axes_order)
+end
+
+function _parse_jwst_grating_equation(node, context)
+    groove_density = metadata_value(required_metadata(node, "groove_density", context))
+    order = metadata_value(required_metadata(node, "order", context))
+    output = _metadata_enum(node, "output", ("wavelength", "angle"), context)
+    return output == "wavelength" ? JWSTWavelengthFromGratingEquation(groove_density, order) : JWSTAngleFromGratingEquation(groove_density, order)
+end
+
+function _parse_jwst_logical(node, context)
+    # stdatamodels upper-cases the condition, so lower-case conditions are accepted as in Python.
+    condition = uppercase(_metadata_string(node, "condition", context))
+    condition in ("GT", "LT", "EQ", "NE") || _metadata_error(_property_path(context, "condition"), "expected one of GT, LT, EQ, NE, got $condition")
+    return Logical(condition, metadata_value(node["compareto"]), metadata_value(node["value"]))
 end
 
 function _parse_spherical_cartesian(node, context)
@@ -788,6 +841,11 @@ Build a transform from a tagged metadata node. Its tag and version select the co
 An `inverse` property becomes an explicit inverse ([`WithInverse`](@ref)), and `name`, `inputs`, and `outputs` become
 annotations ([`AnnotatedTransform`](@ref)). Malformed metadata or an unsupported tag throws an `ArgumentError` naming
 `path`. A registered constructor parses a child node with the second form, which keeps its context's registry.
+
+An explicit inverse whose dimensions differ from its forward transform is accepted, as astropy accepts it. That
+transform alone has no inverse, but an enclosing composition, or the steps of a [`WCS`](@ref), combine the explicit
+inverse with their other parts' inverses. The NIRSpec camera model relies on this: it stores `Mapping((0, 1, 0, 1))` with
+the inverse `Identity(2)`.
 """
 function parse_transform(node; path="transform", registry=default_transform_registry())
     tag, version = _split_metadata_tag(_tag(node), path)
@@ -799,8 +857,7 @@ function parse_transform(node; path="transform", registry=default_transform_regi
     transform isa AbstractTransform || _metadata_error(path, "registered constructor for $tag returned $(typeof(transform)), expected AbstractTransform")
     if haskey(node, "inverse")
         backward = parse_transform(node["inverse"]; path="$path/inverse", registry)
-        input_dimension(transform) == output_dimension(backward) && output_dimension(transform) == input_dimension(backward) || _metadata_error(path, "explicit inverse dimensions do not match the forward transform")
-        transform = WithInverse(transform, backward)
+        transform = _inverse_fits(transform, backward) ? WithInverse(transform, backward) : _MismatchedInverse(transform, backward)
     end
     pass_through = _pass_through(transform)
     if registration.properties !== nothing
@@ -850,9 +907,14 @@ function _register_builtin_transform_parsers!()
     register_transform!("$asdf_transform/constant", _parse_constant; versions=_SCHEMA_VERSIONS_1_0_TO_1_6, validate=_validate_constant_schema, normalize=_normalize_constant_schema, properties=("value", "dimensions"))
     register_transform!("$asdf_transform/fix_inputs", _parse_fixed_inputs; versions=(v"1.1.0", v"1.2.0", v"1.3.0", v"1.4.0"), validate=_validate_fixed_inputs_schema, properties=("forward",))
     register_transform!("$asdf_transform/remap_axes", _parse_remap; versions=_SCHEMA_VERSIONS_1_0_TO_1_5, validate=_validate_remap_schema, properties=("mapping", "n_inputs"))
+    register_transform!("$asdf_transform/tabular", _parse_tabular; versions=_SCHEMA_VERSIONS_1_0_TO_1_4, validate=_validate_tabular_schema, properties=("lookup_table", "points", "method", "bounds_error", "fill_value"))
     register_transform!("$asdf_transform/polynomial", _parse_polynomial; versions=_SCHEMA_VERSIONS_1_0_TO_1_3, validate=_validate_polynomial_schema, properties=("coefficients", "domain", "window"))
     register_transform!("$asdf_transform/rotate_sequence_3d", _parse_rotation; versions=_SCHEMA_VERSIONS_1_0_TO_1_2, validate=_validate_rotation_sequence_schema, angles=("angles",), properties=("rotation_type", "angles", "axes_order"))
     register_transform!("$_GWCS_TAG/spherical_cartesian", _parse_spherical_cartesian; versions=_SCHEMA_VERSIONS_1_0_TO_1_3, validate=_validate_spherical_cartesian_schema, properties=("transform_type", "wrap_lon_at"))
+    register_transform!("$_JWST_TAG/coords", _parse_jwst_coords; versions=_JWST_SCHEMA_VERSIONS, validate=_validate_jwst_coords_schema, properties=("model_type",))
+    register_transform!("$_JWST_TAG/rotation_sequence", _parse_jwst_rotation_sequence; versions=_JWST_SCHEMA_VERSIONS, validate=_validate_jwst_rotation_sequence_schema, properties=("angles", "axes_order"))
+    register_transform!("$_JWST_TAG/grating_equation", _parse_jwst_grating_equation; versions=_JWST_SCHEMA_VERSIONS, validate=_validate_jwst_grating_equation_schema, properties=("groove_density", "order", "output"))
+    register_transform!("$_JWST_TAG/logical", _parse_jwst_logical; versions=_JWST_SCHEMA_VERSIONS, validate=_validate_jwst_logical_schema, properties=("condition", "compareto", "value"))
     register_transform!("$_GWCS_TAG/regions_selector", _parse_region_selector; versions=_SCHEMA_VERSIONS_1_0_TO_1_3, validate=_validate_region_selector_schema, properties=("label_mapper", "selector", "undefined_transform_value"))
     return nothing
 end

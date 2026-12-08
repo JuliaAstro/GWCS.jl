@@ -163,6 +163,10 @@ const LOOKUP_TRANSFORM = BilinearLookupTable([0.0 0.1; -0.1 0.2])
 const TABULAR_TABLE = FITSTabularTable((1,), reshape([10.0, 20.0, 40.0], 1, 3), ([1.0, 2.0, 3.0],))
 const TABULAR_TRANSFORM = FITSTabularTransform(Val(1), (TABULAR_TABLE,), (1.0,))
 const TABULAR_INVERSE = inverse_transform(TABULAR_TRANSFORM)
+const ASTROPY_TABULAR_1D = GWCS.Tabular(([0.0, 1.0, 2.5, 4.0],), [1.0, 2.0, 4.0, 7.0])
+const ASTROPY_TABULAR_2D = GWCS.Tabular(([0.0, 1.0, 2.5, 4.0], [-1.0, 0.0, 2.0]), [1.0 2.0 -1.0; 0.5 3.0 4.0; 2.0 -2.0 0.0; 5.0 1.0 2.5]; bounds_error=false)
+const JWST_ROTATION = GWCS.Rotation3DToGWA([0.02487485736070396, -0.04155698393037499, -0.09728009804304585, -8.75], "xyzy")
+const JWST_DIRECTION = SVector(0.1, -0.2, sqrt(0.95))
 
 callable_forward(x, y) = (2x + y + 1, -x + 3y - 2)
 callable_inverse(u, v) = ((3u - v - 5) / 7, (u + 2v + 3) / 7)
@@ -259,7 +263,7 @@ const BATCH_WORLDS = GWCS.pixel_to_world(GWCS_SIP, BATCH_PIXELS)
 
 const SUITE = BenchmarkGroup()
 
-for operation in ("pixel_to_world", "world_to_pixel", "batch", "construction", "projections", "fits_transforms", "callable", "arithmetic", "fixed_inputs", "axis_order", "domains", "selectors")
+for operation in ("pixel_to_world", "world_to_pixel", "batch", "construction", "projections", "fits_transforms", "callable", "arithmetic", "fixed_inputs", "axis_order", "domains", "selectors", "jwst_transforms")
     SUITE[operation] = BenchmarkGroup()
 end
 
@@ -318,6 +322,14 @@ SUITE["construction"]["editing/sequence"] = @benchmarkable edit_sequence($GWCS_L
 SUITE["fits_transforms"]["lookup/forward"] = @benchmarkable $LOOKUP_TRANSFORM($PIXEL) evals=100
 SUITE["fits_transforms"]["TAB/forward"] = @benchmarkable $TABULAR_TRANSFORM($SPECTRAL_PIXEL) evals=100
 SUITE["fits_transforms"]["TAB/inverse"] = @benchmarkable $TABULAR_INVERSE(SVector(20.0)) evals=100
+SUITE["fits_transforms"]["astropy tabular/1D"] = @benchmarkable $ASTROPY_TABULAR_1D(SVector(1.75)) evals=100
+SUITE["fits_transforms"]["astropy tabular/1D inverse"] = @benchmarkable $(inverse_transform(ASTROPY_TABULAR_1D))(SVector(3.0)) evals=100
+SUITE["fits_transforms"]["astropy tabular/2D"] = @benchmarkable $ASTROPY_TABULAR_2D(SVector(1.75, 1.0)) evals=100
+SUITE["jwst_transforms"]["Unitless2DirCos"] = @benchmarkable $(GWCS.Unitless2DirCos())(SVector(0.1, -0.2)) evals=100
+SUITE["jwst_transforms"]["Rotation3DToGWA"] = @benchmarkable $JWST_ROTATION($JWST_DIRECTION) evals=100
+SUITE["jwst_transforms"]["Rotation3DToGWA inverse"] = @benchmarkable $(inverse_transform(JWST_ROTATION))($JWST_DIRECTION) evals=100
+SUITE["jwst_transforms"]["AngleFromGratingEquation"] = @benchmarkable $(GWCS.JWSTAngleFromGratingEquation(150292.7, -1.0))(SVector(1.5e-6, 0.1, -0.2, 0.9)) evals=100
+SUITE["jwst_transforms"]["Logical"] = @benchmarkable $(GWCS.Logical(:GT, 1.05, NaN))(SVector(0.5)) evals=100
 
 const PROJECTION_COORDS = SVector(1.0, 2.0)
 const NATIVE_COORDS = SVector(30.0, 60.0)

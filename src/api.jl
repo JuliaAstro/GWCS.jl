@@ -509,7 +509,7 @@ _describe_transform(transform::Union{IntermediateToNative,NativeToIntermediate})
 
 _undefined_leaf(transform, coords) = (transform, coords)
 _undefined_leaf(transform::AnnotatedTransform, coords) = _undefined_leaf(transform.transform, coords)
-_undefined_leaf(transform::WithInverse, coords) = _undefined_leaf(transform.forward, coords)
+_undefined_leaf(transform::Union{WithInverse,_MismatchedInverse}, coords) = _undefined_leaf(transform.forward, coords)
 
 function _undefined_leaf(transform::ComposedTransform, coords)
     for child in transform.transforms

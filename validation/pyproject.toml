@@ -11,4 +11,6 @@ dependencies = [
     "astropy>=8,<9",
     "gwcs>=1,<2",
     "numpy>=2,<3",
+    "scipy>=1.17,<2",
+    "stdatamodels>=6.1,<7",
 ]

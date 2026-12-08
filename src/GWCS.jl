@@ -21,6 +21,7 @@ include("transforms/polynomial.jl")
 include("transforms/interpolation.jl")
 include("transforms/spectral.jl")
 include("transforms/geometry.jl")
+include("transforms/jwst.jl")
 include("transforms/projections.jl")
 include("transforms/composition.jl")
 include("transforms/selectors.jl")
@@ -50,14 +51,17 @@ export WCS, parse_wcs, parse_fits_wcs, find_all_fits_wcs, write_asdf, pixel_to_w
         public AbstractCoordinateFrame, AbstractTransform, AffineTransform, AiryProjection, AnnotatedTransform, ArrayLabelMapper, AxisType,
                BonneProjection, BoundingBox, COBESphericalCube, CallableLabelMapper, CallableTransform, CartesianToSpherical, CelestialFrame,
                CelestialToNative, CompositeFrame, CompoundBoundingBox, ConicEqualArea, ConicEquidistant, ConicOrthomorphic, ConicPerspective,
-               ConstantTransform, CoordinateFrame, CylindricalEqualArea, CylindricalPerspective, DictionaryLabelMapper, EmptyFrame, Frame2D,
-               GnomonicProjection, HEALPixPolarProjection, HEALPixProjection, HammerAitoffProjection, IdentityTransform, IntermediateToNative,
-               MercatorProjection, MollweideProjection, NativeToCelestial, NativeToIntermediate, NoConvergence, NoInverse, PIXEL,
+               ConstantTransform, CoordinateFrame, CylindricalEqualArea, CylindricalPerspective, DictionaryLabelMapper, DirCos2Unitless,
+               EmptyFrame, Frame2D, GnomonicProjection, HEALPixPolarProjection, HEALPixProjection, HammerAitoffProjection, IdentityTransform,
+               IntermediateToNative, JWSTAngleFromGratingEquation, JWSTWavelengthFromGratingEquation, Logical, MercatorProjection,
+               MollweideProjection, NativeToCelestial, NativeToIntermediate, NoConvergence, NoInverse, PIXEL,
                ParabolicProjection, PlateCarreeProjection, PolyconicProjection, Polynomial1D, Polynomial2D, QuadrilateralizedSphericalCube,
-               RangeLabelMapper, RegionSelector, RemapAxes, Rotation2D, Rotation3D, SPATIAL, SPECTRAL, STOKES, SansonFlamsteedProjection, Scale,
-               Shift, SlantOrthographic, SlantZenithalPerspective, SpectralFrame, SphericalToCartesian, Step, StereographicProjection, StokesFrame,
+               RangeLabelMapper, RegionSelector, RemapAxes, Rotation2D, Rotation3D, Rotation3DToGWA, SPATIAL, SPECTRAL, STOKES,
+               SansonFlamsteedProjection, Scale, Shift, SlantOrthographic, SlantZenithalPerspective, SpectralFrame, SphericalToCartesian, Step,
+               StereographicProjection, StokesFrame, Tabular,
                TIME, TangentialSphericalCube, TemporalFrame, TransformLabelMapper, TransformParseContext, TransformRegistry, TransformWriteContext,
-               UNDEFINED, WithInverse, WithInverseLabelMapper, ZenithalEqualArea, ZenithalEquidistant, ZenithalPerspective, ZenithalPolynomial,
+               UNDEFINED, Unitless2DirCos, WithInverse, WithInverseLabelMapper, ZenithalEqualArea, ZenithalEquidistant, ZenithalPerspective,
+               ZenithalPolynomial,
                annotate_transform, append_frame, append_transform, axis_names, axis_physical_types, axis_types, axis_units, bounded_axes, bounds,
                celestial_frame, celestial_system, celestial_transform, compile_transform, compose, default_transform_registry, degree,
                elementwise, fix_inputs, frame_dimension,
